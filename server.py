@@ -165,6 +165,24 @@ class RepairmanGroup(BaseModel):
 class ApplyReferralRequest(BaseModel):
     referral_code: str
 
+
+# ============= CLIENT MODELS =============
+
+class ClientCreate(BaseModel):
+    name: str
+    phone: str
+    address: str
+
+
+class Client(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    name: str
+    phone: str
+    address: str
+    created_at: str
+
+
 class TechnicianApplication(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str
@@ -242,23 +260,25 @@ async def verify_otp(request: VerifyOTPRequest):
     
     # Check user type and get/create user
     if request.user_type == "customer":
-        user = await db.users.find_one({"phone": request.phone}, {"_id": 0})
-        
-        if not user:
-            # Create new user
-            user_id = str(uuid.uuid4())
-            referral_code = str(uuid.uuid4())[:8].upper()
-            user_dict = {
-                "id": user_id,
-                "phone": request.phone,
-                "name": request.name or f"User {request.phone[-4:]}",
-                "wallet_balance": 0,
-                "referral_code": referral_code,
-                "created_at": datetime.now(timezone.utc).isoformat()
+        client = await db.clients.find_one({"phone": request.phone}, {"_id": 0})
+
+        if not client:
+            return {
+                "requires_profile": True,
+                "phone": request.phone
             }
-            await db.users.insert_one(user_dict)
-            # Fetch the user without _id
-            user = await db.users.find_one({"id": user_id}, {"_id": 0})
+
+        token = create_access_token({
+            "user_id": client["id"],
+            "phone": client["phone"],
+            "user_type": "customer"
+        })
+
+        return {
+            "requires_profile": False,
+            "token": token,
+            "user": client
+        }
     
     elif request.user_type == "technician":
         user = await db.repairmen.find_one({"phone": request.phone}, {"_id": 0})
@@ -289,17 +309,42 @@ async def verify_otp(request: VerifyOTPRequest):
     
     return AuthResponse(token=token, user=user)
 
+@api_router.post("/clients/create", response_model=AuthResponse)
+async def create_client_profile(request: ClientCreate):
+    existing = await db.clients.find_one({"phone": request.phone})
+    if existing:
+        raise HTTPException(status_code=400, detail="Client already exists")
+
+    client_id = str(uuid.uuid4())
+    client = {
+        "id": client_id,
+        "name": request.name,
+        "phone": request.phone,
+        "address": request.address,
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+
+    await db.clients.insert_one(client)
+
+    token = create_access_token({
+        "user_id": client_id,
+        "phone": request.phone,
+        "user_type": "customer"
+    })
+
+    return AuthResponse(token=token, user=client)
+
 @api_router.get("/auth/me")
 async def get_me(current_user: dict = Depends(get_current_user)):
     user_type = current_user.get("user_type")
     user_id = current_user.get("user_id")
     
     if user_type == "customer":
-        user = await db.users.find_one({"id": user_id}, {"_id": 0})
+         user = await db.clients.find_one({"id": user_id}, {"_id": 0})
     elif user_type == "technician":
-        user = await db.technicians.find_one({"id": user_id}, {"_id": 0})
+         user = await db.technicians.find_one({"id": user_id}, {"_id": 0})
     elif user_type == "admin":
-        user = {"id": user_id, "phone": current_user.get("phone"), "role": "admin", "name": "Admin"}
+         user = {"id": user_id, "phone": current_user.get("phone"), "role": "admin", "name": "Admin"}
     else:
         raise HTTPException(status_code=404, detail="User not found")
     
