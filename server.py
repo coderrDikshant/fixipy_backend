@@ -261,9 +261,10 @@ async def verify_otp(request: VerifyOTPRequest):
             user = await db.users.find_one({"id": user_id}, {"_id": 0})
     
     elif request.user_type == "technician":
-        user = await db.technicians.find_one({"phone": request.phone}, {"_id": 0})
+        user = await db.repairmen.find_one({"phone": request.phone}, {"_id": 0})
         if not user:
-            raise HTTPException(status_code=404, detail="Technician not found. Apply first.")
+            raise HTTPException(status_code=404, detail="Repairmen not found. Apply first.")
+    
     
     elif request.user_type == "admin":
         # Admin users - hardcoded for demo
